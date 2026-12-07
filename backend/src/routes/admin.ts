@@ -37,6 +37,7 @@ const productAdminSelect = {
   id: true,
   slug: true,
   name: true,
+  description: true,
   price: true,
   category: true,
   imageUrl: true,
@@ -387,12 +388,14 @@ router.post("/products", requireAdmin, async (req, res) => {
 const productPatchSchema = z
   .object({
     name: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().min(1).max(5000).optional(),
     price: z.number().finite().min(0).max(1_000_000).optional(),
     inStock: z.boolean().optional(),
   })
   .refine(
     (data) =>
       data.name !== undefined ||
+      data.description !== undefined ||
       data.price !== undefined ||
       data.inStock !== undefined
   );
@@ -402,7 +405,7 @@ router.patch("/products/:id", requireAdmin, async (req, res) => {
   const parsed = productPatchSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
-      error: "Enter a valid name, price, or stock status.",
+      error: "Enter a valid name, description, price, or stock status.",
     });
   }
 
@@ -411,9 +414,17 @@ router.patch("/products/:id", requireAdmin, async (req, res) => {
     return res.status(404).json({ error: "Product not found" });
   }
 
-  const data: { name?: string; price?: number; inStock?: boolean } = {};
+  const data: {
+    name?: string;
+    description?: string;
+    price?: number;
+    inStock?: boolean;
+  } = {};
   if (parsed.data.name !== undefined) {
     data.name = parsed.data.name.trim();
+  }
+  if (parsed.data.description !== undefined) {
+    data.description = parsed.data.description.trim();
   }
   if (parsed.data.price !== undefined) {
     data.price = Math.round(parsed.data.price * 100) / 100;

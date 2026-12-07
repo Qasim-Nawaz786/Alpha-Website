@@ -15,6 +15,7 @@ type ProductRow = {
   id: string;
   slug: string;
   name: string;
+  description: string;
   price: number;
   category: string;
   imageUrl: string;
@@ -53,6 +54,9 @@ export default function DashboardProductsPage() {
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
+  const [descriptionDrafts, setDescriptionDrafts] = useState<
+    Record<string, string>
+  >({});
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
@@ -76,6 +80,11 @@ export default function DashboardProductsPage() {
         );
         setNameDrafts(
           Object.fromEntries(data.products.map((p) => [p.id, p.name]))
+        );
+        setDescriptionDrafts(
+          Object.fromEntries(
+            data.products.map((p) => [p.id, p.description || ""])
+          )
         );
         setError("");
         setRowError({});
@@ -126,7 +135,12 @@ export default function DashboardProductsPage() {
 
   async function patchProduct(
     product: ProductRow,
-    body: { name?: string; price?: number; inStock?: boolean },
+    body: {
+      name?: string;
+      description?: string;
+      price?: number;
+      inStock?: boolean;
+    },
     failMessage: string
   ) {
     setSavingId(product.id);
@@ -154,6 +168,10 @@ export default function DashboardProductsPage() {
       setNameDrafts((prev) => ({
         ...prev,
         [product.id]: data.product.name,
+      }));
+      setDescriptionDrafts((prev) => ({
+        ...prev,
+        [product.id]: data.product.description || "",
       }));
       markSaved(product.id);
     } catch (err) {
@@ -208,6 +226,34 @@ export default function DashboardProductsPage() {
       return;
     }
     await patchProduct(product, { name: next }, "Could not save name");
+  }
+
+  async function saveDescription(product: ProductRow) {
+    const next = (descriptionDrafts[product.id] ?? "").trim();
+    if (!next) {
+      setRowError((prev) => ({
+        ...prev,
+        [product.id]: "Description cannot be empty",
+      }));
+      return;
+    }
+    if (next === (product.description || "").trim()) {
+      setDescriptionDrafts((prev) => ({
+        ...prev,
+        [product.id]: product.description || "",
+      }));
+      setRowError((prev) => {
+        const copy = { ...prev };
+        delete copy[product.id];
+        return copy;
+      });
+      return;
+    }
+    await patchProduct(
+      product,
+      { description: next },
+      "Could not save description"
+    );
   }
 
   async function uploadImage(product: ProductRow, file: File) {
@@ -286,6 +332,10 @@ export default function DashboardProductsPage() {
         ...prev,
         [data.product.id]: data.product.name,
       }));
+      setDescriptionDrafts((prev) => ({
+        ...prev,
+        [data.product.id]: data.product.description || "",
+      }));
       setCreateDraft(emptyCreateDraft());
       setShowCreate(false);
       setExpandedId(data.product.id);
@@ -323,6 +373,11 @@ export default function DashboardProductsPage() {
         return copy;
       });
       setNameDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[product.id];
+        return copy;
+      });
+      setDescriptionDrafts((prev) => {
         const copy = { ...prev };
         delete copy[product.id];
         return copy;
@@ -582,6 +637,9 @@ export default function DashboardProductsPage() {
                     product.price;
                   const nameDirty =
                     (nameDrafts[product.id] ?? "").trim() !== product.name;
+                  const descriptionDirty =
+                    (descriptionDrafts[product.id] ?? "").trim() !==
+                    (product.description || "").trim();
                   const gallery = productImageList(product);
                   const expanded = expandedId === product.id;
                   return (
@@ -642,8 +700,8 @@ export default function DashboardProductsPage() {
                                   }
                                 >
                                   {expanded
-                                    ? "Hide images"
-                                    : `Images (${gallery.length}/4)`}
+                                    ? "Hide details"
+                                    : `Details & images (${gallery.length}/4)`}
                                 </button>
                               </div>
                             </div>
@@ -755,7 +813,46 @@ export default function DashboardProductsPage() {
                       {expanded ? (
                         <tr>
                           <td colSpan={6} className="!bg-[var(--surface)]">
-                            <div className="space-y-3 p-4">
+                            <div className="space-y-4 p-4">
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <label
+                                    className="text-sm font-medium text-[var(--navy)]"
+                                    htmlFor={`desc-${product.id}`}
+                                  >
+                                    Description
+                                  </label>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm disabled:opacity-50"
+                                    disabled={
+                                      savingId === product.id ||
+                                      !descriptionDirty
+                                    }
+                                    onClick={() => void saveDescription(product)}
+                                  >
+                                    {savingId === product.id && descriptionDirty
+                                      ? "Saving…"
+                                      : "Save description"}
+                                  </button>
+                                </div>
+                                <textarea
+                                  id={`desc-${product.id}`}
+                                  value={
+                                    descriptionDrafts[product.id] ??
+                                    product.description ??
+                                    ""
+                                  }
+                                  onChange={(e) =>
+                                    setDescriptionDrafts((prev) => ({
+                                      ...prev,
+                                      [product.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="min-h-[100px] w-full rounded-lg border border-[var(--line)] bg-white px-3 py-2 text-sm text-[var(--navy)] outline-none focus:border-[var(--accent)]"
+                                  placeholder="Product description shown under the price on the product page"
+                                />
+                              </div>
                               <div className="flex flex-wrap items-center justify-between gap-3">
                                 <p className="text-sm font-medium text-[var(--navy)]">
                                   Gallery ({gallery.length}/4)
