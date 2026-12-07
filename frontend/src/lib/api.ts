@@ -6,10 +6,22 @@ export type Product = {
   price: number;
   compareAt: number | null;
   imageUrl: string;
+  /** Up to 4 gallery URLs; falls back to [imageUrl] when empty. */
+  imageUrls?: string[];
   category: string;
   featured: boolean;
   inStock: boolean;
 };
+
+export function productImageList(product: {
+  imageUrl: string;
+  imageUrls?: string[] | null;
+}): string[] {
+  const gallery = (product.imageUrls || []).map((u) => u.trim()).filter(Boolean);
+  if (gallery.length) return gallery.slice(0, 4);
+  const cover = product.imageUrl?.trim();
+  return cover ? [cover] : [];
+}
 
 export type User = {
   id: string;
@@ -114,7 +126,9 @@ export async function adminApi<T>(
 ): Promise<T> {
   const token = getAdminToken();
   const headers = new Headers(options.headers || {});
-  if (!headers.has("Content-Type") && options.body) {
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (!headers.has("Content-Type") && options.body && !isFormData) {
     headers.set("Content-Type", "application/json");
   }
   if (token) headers.set("Authorization", `Bearer ${token}`);

@@ -343,30 +343,7 @@ function productImage(slug: string) {
 }
 
 async function main() {
-  const keepSlugs = products.map((p) => p.slug);
-
-  await prisma.wishlistItem.deleteMany({
-    where: { product: { slug: { notIn: keepSlugs } } },
-  });
-
-  const removable = await prisma.product.findMany({
-    where: {
-      slug: { notIn: keepSlugs },
-      orderItems: { none: {} },
-    },
-    select: { id: true },
-  });
-  if (removable.length) {
-    await prisma.product.deleteMany({
-      where: { id: { in: removable.map((p) => p.id) } },
-    });
-  }
-
-  await prisma.product.updateMany({
-    where: { slug: { notIn: keepSlugs } },
-    data: { featured: false, inStock: false },
-  });
-
+  // Only upsert the seed catalog. Do not delete admin-created products.
   for (const product of products) {
     const imageSlug =
       "imageSlug" in product && product.imageSlug

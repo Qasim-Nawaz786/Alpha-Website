@@ -1,6 +1,5 @@
-import { api, type Product } from "@/lib/api";
+import { api, productImageList, type Product } from "@/lib/api";
 import { sortProductsByDose } from "@/lib/productSort";
-import { getSupabase } from "@/lib/supabase";
 
 type ProductRow = {
   id: string;
@@ -10,12 +9,14 @@ type ProductRow = {
   price: number;
   compareAt: number | null;
   imageUrl: string;
+  imageUrls?: string[] | null;
   category: string;
   featured: boolean;
   inStock: boolean;
 };
 
 function mapProduct(row: ProductRow): Product {
+  const imageUrls = productImageList(row);
   return {
     id: row.id,
     slug: row.slug,
@@ -23,7 +24,8 @@ function mapProduct(row: ProductRow): Product {
     description: row.description,
     price: row.price,
     compareAt: row.compareAt,
-    imageUrl: row.imageUrl,
+    imageUrl: imageUrls[0] || row.imageUrl,
+    imageUrls,
     category: row.category,
     featured: row.featured,
     inStock: row.inStock !== false,
@@ -36,12 +38,6 @@ export type CatalogQuery = {
   search?: string;
   sort?: string;
 };
-
-/** Local dashboard writes SQLite via the API; production catalog reads Supabase. */
-function catalogFromApi() {
-  const url = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
-  return /localhost|127\.0\.0\.1/i.test(url);
-}
 
 async function listFromApi(query: CatalogQuery): Promise<Product[]> {
   const params = new URLSearchParams();
@@ -80,72 +76,13 @@ async function getFromApi(
   }
 }
 
-/** Catalog reads go to Supabase directly (not Render) so sleep doesn't block the storefront. */
+/** Catalog reads go through the API (local backend or Render). */
 export async function listProducts(query: CatalogQuery = {}): Promise<Product[]> {
-  if (catalogFromApi()) return listFromApi(query);
-
-  const supabase = getSupabase();
-  let q = supabase.from("Product").select(
-    "id, slug, name, description, price, compareAt, imageUrl, category, featured, inStock"
-  );
-
-  if (query.featured) q = q.eq("featured", true);
-  if (query.category) q = q.eq("category", query.category);
-  if (query.search?.trim()) {
-    const term = query.search.trim().replace(/[%_,]/g, "");
-    q = q.or(`name.ilike.%${term}%,description.ilike.%${term}%`);
-  }
-
-  const sort = query.sort || "default";
-  if (sort === "price-asc") q = q.order("price", { ascending: true });
-  else if (sort === "price-desc") q = q.order("price", { ascending: false });
-  else if (sort === "latest") q = q.order("createdAt", { ascending: false });
-  else if (sort === "name") q = q.order("name", { ascending: true });
-
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-
-  const products = (data as ProductRow[] | null)?.map(mapProduct) ?? [];
-  if (
-    sort === "default" ||
-    !["price-asc", "price-desc", "latest", "name"].includes(sort)
-  ) {
-    return sortProductsByDose(products);
-  }
-  return products;
+  return listFromApi(query);
 }
 
 export async function getProductBySlug(
   slug: string
 ): Promise<{ product: Product; related: Product[] } | null> {
-  if (catalogFromApi()) return getFromApi(slug);
-
-  const supabase = getSupabase();
-  const { data, error } = await supabase
-    .from("Product")
-    .select(
-      "id, slug, name, description, price, compareAt, imageUrl, category, featured, inStock"
-    )
-    .eq("slug", slug)
-    .maybeSingle();
-
-  if (error) throw new Error(error.message);
-  if (!data) return null;
-
-  const product = mapProduct(data as ProductRow);
-  const { data: relatedRows, error: relatedError } = await supabase
-    .from("Product")
-    .select(
-      "id, slug, name, description, price, compareAt, imageUrl, category, featured, inStock"
-    )
-    .eq("category", product.category)
-    .neq("id", product.id);
-
-  if (relatedError) throw new Error(relatedError.message);
-
-  const related = sortProductsByDose(
-    (relatedRows as ProductRow[] | null)?.map(mapProduct) ?? []
-  ).slice(0, 4);
-
-  return { product, related };
+  return getFromApi(slug);
 }

@@ -1,12 +1,49 @@
 import { Router } from "express";
+import multer from "multer";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { hashPassword, isStrongPassword, signAdminToken, verifyPassword } from "../lib/auth";
+import {
+  destroyCloudinaryUrl,
+  isAllowedImageMime,
+  maxImageBytes,
+  uploadProductImage,
+} from "../lib/cloudinary";
 import { sendAdminSetPasswordEmail } from "../lib/mail";
+import {
+  PLACEHOLDER_PRODUCT_IMAGE,
+  productGallery,
+  syncProductImages,
+} from "../lib/productImages";
 import { requireAdmin, type AuthedRequest } from "../middleware/auth";
 import { sortProductsByDose } from "../lib/productSort";
+import { slugifyProductName } from "../lib/slugify";
 
 const router = Router();
+
+const productImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: maxImageBytes(), files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!isAllowedImageMime(file.mimetype)) {
+      cb(new Error("Only JPEG, PNG, WebP, or GIF images are allowed"));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const productAdminSelect = {
+  id: true,
+  slug: true,
+  name: true,
+  price: true,
+  category: true,
+  imageUrl: true,
+  imageUrls: true,
+  inStock: true,
+  updatedAt: true,
+} as const;
 
 const loginSchema = z.object({
   email: z.string().email().max(254),
@@ -258,32 +295,115 @@ router.get("/contacts", requireAdmin, async (_req, res) => {
 
 router.get("/products", requireAdmin, async (_req, res) => {
   const products = await prisma.product.findMany({
-    select: {
-      id: true,
-      slug: true,
-      name: true,
-      price: true,
-      category: true,
-      imageUrl: true,
-      inStock: true,
-      updatedAt: true,
-    },
+    select: productAdminSelect,
   });
-  return res.json({ products: sortProductsByDose(products) });
+  return res.json({
+    products: sortProductsByDose(products).map((p) => ({
+      ...p,
+      imageUrls: productGallery(p),
+    })),
+  });
+});
+
+const productCreateSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  description: z.string().trim().min(1).max(5000),
+  price: z.number().finite().min(0).max(1_000_000),
+  category: z.string().trim().min(1).max(80),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use lowercase letters, numbers, and hyphens")
+    .optional(),
+  featured: z.boolean().optional().default(false),
+  inStock: z.boolean().optional().default(true),
+  compareAt: z.number().finite().min(0).max(1_000_000).nullable().optional(),
+});
+
+async function uniqueProductSlug(base: string) {
+  const root = slugifyProductName(base) || `product-${Date.now()}`;
+  let candidate = root;
+  let n = 2;
+  while (await prisma.product.findUnique({ where: { slug: candidate }, select: { id: true } })) {
+    candidate = `${root}-${n}`.slice(0, 80);
+    n += 1;
+  }
+  return candidate;
+}
+
+router.post("/products", requireAdmin, async (req, res) => {
+  const parsed = productCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Enter a valid name, description, price, and category.",
+    });
+  }
+
+  const name = parsed.data.name.trim();
+  const requestedSlug = parsed.data.slug?.trim();
+  let slug: string;
+  if (requestedSlug) {
+    const taken = await prisma.product.findUnique({
+      where: { slug: requestedSlug },
+      select: { id: true },
+    });
+    if (taken) {
+      return res.status(409).json({ error: "That slug is already in use." });
+    }
+    slug = requestedSlug;
+  } else {
+    slug = await uniqueProductSlug(name);
+  }
+
+  const price = Math.round(parsed.data.price * 100) / 100;
+  const compareAt =
+    parsed.data.compareAt === null || parsed.data.compareAt === undefined
+      ? null
+      : Math.round(parsed.data.compareAt * 100) / 100;
+
+  const product = await prisma.product.create({
+    data: {
+      name,
+      slug,
+      description: parsed.data.description.trim(),
+      price,
+      compareAt,
+      category: parsed.data.category.trim(),
+      featured: parsed.data.featured ?? false,
+      inStock: parsed.data.inStock ?? true,
+      imageUrl: PLACEHOLDER_PRODUCT_IMAGE,
+      imageUrls: [PLACEHOLDER_PRODUCT_IMAGE],
+    },
+    select: productAdminSelect,
+  });
+
+  return res.status(201).json({
+    product: { ...product, imageUrls: productGallery(product) },
+  });
 });
 
 const productPatchSchema = z
   .object({
+    name: z.string().trim().min(1).max(200).optional(),
     price: z.number().finite().min(0).max(1_000_000).optional(),
     inStock: z.boolean().optional(),
   })
-  .refine((data) => data.price !== undefined || data.inStock !== undefined);
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.price !== undefined ||
+      data.inStock !== undefined
+  );
 
 router.patch("/products/:id", requireAdmin, async (req, res) => {
   const id = String(req.params.id);
   const parsed = productPatchSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: "Enter a valid price or stock status." });
+    return res.status(400).json({
+      error: "Enter a valid name, price, or stock status.",
+    });
   }
 
   const existing = await prisma.product.findUnique({ where: { id } });
@@ -291,7 +411,10 @@ router.patch("/products/:id", requireAdmin, async (req, res) => {
     return res.status(404).json({ error: "Product not found" });
   }
 
-  const data: { price?: number; inStock?: boolean } = {};
+  const data: { name?: string; price?: number; inStock?: boolean } = {};
+  if (parsed.data.name !== undefined) {
+    data.name = parsed.data.name.trim();
+  }
   if (parsed.data.price !== undefined) {
     data.price = Math.round(parsed.data.price * 100) / 100;
   }
@@ -302,19 +425,159 @@ router.patch("/products/:id", requireAdmin, async (req, res) => {
   const product = await prisma.product.update({
     where: { id },
     data,
-    select: {
-      id: true,
-      slug: true,
-      name: true,
-      price: true,
-      category: true,
-      imageUrl: true,
-      inStock: true,
-      updatedAt: true,
-    },
+    select: productAdminSelect,
   });
 
-  return res.json({ product });
+  return res.json({
+    product: { ...product, imageUrls: productGallery(product) },
+  });
+});
+
+router.delete("/products/:id", requireAdmin, async (req, res) => {
+  const id = String(req.params.id);
+  const existing = await prisma.product.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      imageUrl: true,
+      imageUrls: true,
+      _count: { select: { orderItems: true } },
+    },
+  });
+  if (!existing) {
+    return res.status(404).json({ error: "Product not found" });
+  }
+  if (existing._count.orderItems > 0) {
+    return res.status(409).json({
+      error:
+        "This product is used in past orders, so it cannot be deleted. Mark it sold out instead.",
+    });
+  }
+
+  const gallery = productGallery(existing);
+  await prisma.product.delete({ where: { id } });
+  for (const url of gallery) {
+    void destroyCloudinaryUrl(url);
+  }
+
+  return res.json({ ok: true, id });
+});
+
+router.post(
+  "/products/:id/images",
+  requireAdmin,
+  (req, res, next) => {
+    productImageUpload.single("image")(req, res, (err: unknown) => {
+      if (!err) return next();
+      const message =
+        err instanceof Error ? err.message : "Image upload failed";
+      if (
+        typeof err === "object" &&
+        err &&
+        "code" in err &&
+        (err as { code?: string }).code === "LIMIT_FILE_SIZE"
+      ) {
+        return res.status(400).json({ error: "Image must be 5MB or smaller." });
+      }
+      return res.status(400).json({ error: message });
+    });
+  },
+  async (req, res) => {
+    const id = String(req.params.id);
+    const file = req.file;
+    if (!file?.buffer) {
+      return res.status(400).json({ error: "Choose an image file to upload." });
+    }
+
+    const existing = await prisma.product.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
+    const current = productGallery(existing);
+    if (current.length >= 4) {
+      return res.status(400).json({
+        error: "This product already has 4 images. Delete one before uploading.",
+      });
+    }
+
+    try {
+      const uploaded = await uploadProductImage(file.buffer, file.originalname);
+      const onlyPlaceholder =
+        current.length === 1 && current[0] === PLACEHOLDER_PRODUCT_IMAGE;
+      const nextUrls = onlyPlaceholder
+        ? [uploaded.url]
+        : [...current, uploaded.url];
+      const synced = syncProductImages(nextUrls);
+      const product = await prisma.product.update({
+        where: { id },
+        data: synced,
+        select: productAdminSelect,
+      });
+      return res.status(201).json({
+        product: { ...product, imageUrls: productGallery(product) },
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Image upload failed";
+      const status = /Cloudinary is not configured/i.test(message) ? 503 : 500;
+      return res.status(status).json({ error: message });
+    }
+  }
+);
+
+const deleteImageSchema = z
+  .object({
+    url: z.string().min(1).max(2048).optional(),
+    index: z.number().int().min(0).max(3).optional(),
+  })
+  .refine((data) => data.url !== undefined || data.index !== undefined);
+
+router.delete("/products/:id/images", requireAdmin, async (req, res) => {
+  const id = String(req.params.id);
+  const parsed = deleteImageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Provide an image url or index to delete." });
+  }
+
+  const existing = await prisma.product.findUnique({ where: { id } });
+  if (!existing) {
+    return res.status(404).json({ error: "Product not found" });
+  }
+
+  const current = productGallery(existing);
+  if (current.length <= 1) {
+    return res.status(400).json({
+      error: "At least one product image is required.",
+    });
+  }
+
+  let removeIndex = -1;
+  if (parsed.data.index !== undefined) {
+    removeIndex = parsed.data.index;
+  } else if (parsed.data.url) {
+    removeIndex = current.findIndex((u) => u === parsed.data.url);
+  }
+
+  if (removeIndex < 0 || removeIndex >= current.length) {
+    return res.status(404).json({ error: "Image not found on this product." });
+  }
+
+  const [removed] = current.splice(removeIndex, 1);
+  const synced = syncProductImages(current);
+  const product = await prisma.product.update({
+    where: { id },
+    data: synced,
+    select: productAdminSelect,
+  });
+
+  if (removed) {
+    void destroyCloudinaryUrl(removed);
+  }
+
+  return res.json({
+    product: { ...product, imageUrls: productGallery(product) },
+  });
 });
 
 const clearSchema = z.object({

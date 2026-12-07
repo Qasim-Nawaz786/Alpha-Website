@@ -10,7 +10,7 @@ import { Reveal } from "@/components/Reveal";
 import { useCart } from "@/context/CartContext";
 import { useCompare } from "@/context/CompareContext";
 import { useWishlist } from "@/context/WishlistContext";
-import { formatPrice, type Product } from "@/lib/api";
+import { formatPrice, productImageList, type Product } from "@/lib/api";
 import { getProductBySlug } from "@/lib/catalog";
 
 function HeartIcon({ filled }: { filled: boolean }) {
@@ -61,6 +61,7 @@ export default function ProductPage() {
   const [qty, setQty] = useState(1);
   const [error, setError] = useState("");
   const [added, setAdded] = useState(false);
+  const [activeImage, setActiveImage] = useState(0);
 
   useEffect(() => {
     if (!params.slug) return;
@@ -69,6 +70,7 @@ export default function ProductPage() {
     setRelated([]);
     setQty(1);
     setAdded(false);
+    setActiveImage(0);
     setError("");
     getProductBySlug(String(params.slug))
       .then((data) => {
@@ -79,6 +81,7 @@ export default function ProductPage() {
         }
         setProduct(data.product);
         setRelated(data.related);
+        setActiveImage(0);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Not found");
@@ -123,6 +126,8 @@ export default function ProductPage() {
   const compared = hasCompare(product.id);
   const onSale = Boolean(product.compareAt && product.compareAt > product.price);
   const { title: productTitle, detail: productDetail } = splitProductName(product.name);
+  const images = productImageList(product);
+  const mainImage = images[Math.min(activeImage, images.length - 1)] || product.imageUrl;
 
   return (
     <div className="pb-20">
@@ -147,22 +152,58 @@ export default function ProductPage() {
 
       <div className="container-site py-8 md:py-12">
         <div className="grid items-start gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16">
-          <div className="relative overflow-hidden rounded-[var(--radius-lg)] border border-[var(--line)] bg-[#070d14] shadow-[var(--shadow-md)] animate-fade-in">
-            <div className="relative aspect-square">
-              <Image
-                src={product.imageUrl}
-                alt={product.name}
-                fill
-                className="object-contain p-6 md:p-10"
-                unoptimized
-                sizes="(max-width:1024px) 100vw, 50vw"
-                priority
-              />
+          <div className="space-y-3 animate-fade-in">
+            <div className="relative overflow-hidden rounded-[var(--radius-lg)] border border-[var(--line)] bg-[#070d14] shadow-[var(--shadow-md)]">
+              <div className="relative aspect-square">
+                <Image
+                  src={mainImage}
+                  alt={product.name}
+                  fill
+                  className="object-contain p-6 md:p-10"
+                  unoptimized
+                  sizes="(max-width:1024px) 100vw, 50vw"
+                  priority
+                />
+              </div>
+              {onSale ? (
+                <span className="absolute top-4 left-4 rounded-md bg-[var(--gold)] px-3 py-1.5 text-[10px] font-bold tracking-[0.12em] text-[var(--navy-deep)] uppercase">
+                  Sale
+                </span>
+              ) : null}
             </div>
-            {onSale ? (
-              <span className="absolute top-4 left-4 rounded-md bg-[var(--gold)] px-3 py-1.5 text-[10px] font-bold tracking-[0.12em] text-[var(--navy-deep)] uppercase">
-                Sale
-              </span>
+            {images.length > 1 ? (
+              <div
+                className="grid grid-cols-4 gap-2"
+                role="tablist"
+                aria-label="Product images"
+              >
+                {images.map((url, index) => {
+                  const selected = index === Math.min(activeImage, images.length - 1);
+                  return (
+                    <button
+                      key={`${url}-${index}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setActiveImage(index)}
+                      className={`relative aspect-square overflow-hidden rounded-lg border bg-[#070d14] transition ${
+                        selected
+                          ? "border-[var(--accent)] ring-2 ring-[color-mix(in_srgb,var(--accent)_35%,transparent)]"
+                          : "border-[var(--line)] hover:border-[var(--accent)]"
+                      }`}
+                    >
+                      <Image
+                        src={url}
+                        alt=""
+                        fill
+                        className="object-contain p-2"
+                        unoptimized
+                        sizes="120px"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
             ) : null}
           </div>
 

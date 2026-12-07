@@ -41,6 +41,7 @@ model Product {
   price       Float
   compareAt   Float?
   imageUrl    String
+  imageUrls   String[]       @default([])
   category    String         @default("Peptides")
   featured    Boolean        @default(false)
   inStock     Boolean        @default(true)
