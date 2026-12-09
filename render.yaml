@@ -7,10 +7,11 @@ services:
     name: apollo-api
     runtime: node
     rootDir: backend
-    buildCommand: npm install --include=dev && npx prisma generate && npm run build
+    # db push runs in build so Product.imageUrls (and other schema changes) always exist.
+    buildCommand: npm install --include=dev && npx prisma generate && npx prisma db push && npm run build
     # releaseCommand runs once per deploy (not on free-tier wakeups).
     # startCommand must stay fast — cold starts only run this.
-    preDeployCommand: npx prisma db push && npm run seed
+    preDeployCommand: npm run seed
     startCommand: npm start
     healthCheckPath: /health
     envVars:
@@ -24,6 +25,10 @@ services:
         generateValue: true
       - key: FRONTEND_URL
         sync: false
+      - key: FRONTEND_URLS
+        sync: false
+      - key: FRONTEND_ALLOW_VERCEL
+        value: "true"
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD
@@ -33,4 +38,10 @@ services:
       - key: STRIPE_SECRET_KEY
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
         sync: false

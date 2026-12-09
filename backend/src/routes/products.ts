@@ -32,37 +32,49 @@ router.get("/", async (req, res) => {
   if (sort === "name") orderBy = { name: "asc" };
   if (sort === "default") orderBy = undefined;
 
-  const products = await prisma.product.findMany({
-    where,
-    ...(orderBy ? { orderBy } : {}),
-  });
+  try {
+    const products = await prisma.product.findMany({
+      where,
+      ...(orderBy ? { orderBy } : {}),
+    });
 
-  const sorted =
-    sort === "default" || !orderBy ? sortProductsByDose(products) : products;
+    const sorted =
+      sort === "default" || !orderBy ? sortProductsByDose(products) : products;
 
-  return res.json({ products: sorted, count: sorted.length });
+    return res.json({ products: sorted, count: sorted.length });
+  } catch (err) {
+    console.error("GET /api/products failed:", err);
+    const message = err instanceof Error ? err.message : "Internal server error";
+    return res.status(500).json({ error: message });
+  }
 });
 
 router.get("/:slug", async (req, res) => {
   const slug = String(req.params.slug);
-  const product = await prisma.product.findUnique({
-    where: { slug },
-  });
-  if (!product) {
-    return res.status(404).json({ error: "Product not found" });
+  try {
+    const product = await prisma.product.findUnique({
+      where: { slug },
+    });
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
+    const related = await prisma.product.findMany({
+      where: {
+        category: product.category,
+        NOT: { id: product.id },
+      },
+    });
+
+    return res.json({
+      product,
+      related: sortProductsByDose(related).slice(0, 4),
+    });
+  } catch (err) {
+    console.error("GET /api/products/:slug failed:", err);
+    const message = err instanceof Error ? err.message : "Internal server error";
+    return res.status(500).json({ error: message });
   }
-
-  const related = await prisma.product.findMany({
-    where: {
-      category: product.category,
-      NOT: { id: product.id },
-    },
-  });
-
-  return res.json({
-    product,
-    related: sortProductsByDose(related).slice(0, 4),
-  });
 });
 
 export default router;
